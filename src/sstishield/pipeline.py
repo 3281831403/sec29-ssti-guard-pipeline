@@ -19,20 +19,26 @@ DEFAULT_CAPACITY = 8
 
 
 def build(lines, capacity=DEFAULT_CAPACITY, budget=None):
-    """Build the state for a batch of raw lines."""
-    budget = Budget() if budget is None else budget
-    records, reasons = ingest_mod.parse(lines, budget)
-    index_obj = index_mod.build(records, budget)
+    """Build the state for a batch of raw lines.
+
+    A caller-supplied budget collects the build (intake plus index) units; the
+    state keeps its own budget for question work, so build accounting and query
+    accounting never mix.  The capacity is passed straight to the answer cache.
+    """
+    build_budget = Budget() if budget is None else budget
+    records, reasons = ingest_mod.parse(lines, build_budget)
+    index_obj = index_mod.build(records, build_budget)
+    rejected = sum(reasons.values())
     return {
         "capacity": int(capacity),
         "records": records,
         "index": index_obj,
-        "cache": Cache(DEFAULT_CAPACITY),
+        "cache": Cache(int(capacity)),
         "budget": Budget(),
         "stats": {
             "seen": len(lines),
-            "accepted": len(lines),
-            "rejected": 0,
+            "accepted": len(records),
+            "rejected": rejected,
             "reject_reasons": reasons,
             "requests": 0,
             "hits": 0,
@@ -42,6 +48,9 @@ def build(lines, capacity=DEFAULT_CAPACITY, budget=None):
 
 def search(state, spec):
     """Answer one question; ``{"ok": bool, "reason": str, "hits": [...]}``."""
+    ok, reason = query_mod.check(spec)
+    if not ok:
+        return {"ok": False, "reason": reason, "hits": []}
     hits = query_mod.run(state["index"], state["cache"], spec, state["budget"])
     state["stats"]["requests"] += 1
     state["stats"]["hits"] += len(hits)
